@@ -38,7 +38,7 @@ The agent uses the S3 bucket `cbd.document-agent` (us-east-1) as a work queue:
 
 Some other system (not in this repo) drops files into `source/` and reads results from `target/`.
 
-The S3 client is aws-sdk v2 (pinned at 2.2.9); its callback methods are wrapped into promises with `when/node/function.lift` so they can be awaited.
+The S3 client is aws-sdk v2 (pinned at 2.2.9); its callback methods are wrapped into promises with `util.promisify` so they can be awaited.
 
 ### Legacy `word-to-pdf/`
 

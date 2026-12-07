@@ -3,10 +3,10 @@ import consoleStamp from 'console-stamp';
 import AWS          from 'aws-sdk';
 import ConvertAPI   from 'convertapi';
 import express      from 'express';
-import fs           from 'node:fs';
+import fs           from 'node:fs/promises';
 import path         from 'node:path';
+import { promisify } from 'node:util';
 import temp         from 'temp';
-import nodefn       from 'when/node/function.js';
 
 consoleStamp(console, {pattern: 'ddd dd HH:MM:ss'});
 
@@ -31,10 +31,11 @@ var S3 = new AWS.S3({
     s3ForcePathStyle: !!process.env.AWS_S3_ENDPOINT
 });
 
-S3.listObjects  = nodefn.lift(S3.listObjects .bind(S3));
-S3.getObject    = nodefn.lift(S3.getObject   .bind(S3));
-S3.putObject    = nodefn.lift(S3.putObject   .bind(S3));
-S3.deleteObject = nodefn.lift(S3.deleteObject.bind(S3));
+// aws-sdk 2.2.9 predates .promise(), so its callback methods are wrapped.
+S3.listObjects  = promisify(S3.listObjects .bind(S3));
+S3.getObject    = promisify(S3.getObject   .bind(S3));
+S3.putObject    = promisify(S3.putObject   .bind(S3));
+S3.deleteObject = promisify(S3.deleteObject.bind(S3));
 
 //============================================================
 //
@@ -108,7 +109,7 @@ async function processKey(key) {
     // GET SOURCE FILE
 
     let source = await S3.getObject({ Bucket: BUCKET, Key: key });
-    fs.writeFileSync(sourceFile, source.Body);
+    await fs.writeFile(sourceFile, source.Body);
 
     let md5 = source.ETag.replace(/"/g, '');
 
@@ -126,7 +127,7 @@ async function processKey(key) {
 
         // UPLOAD TARGET
 
-        let targetData = fs.readFileSync(targetFile);
+        let targetData = await fs.readFile(targetFile);
 
         await S3.putObject({ Bucket: BUCKET, Key: targetKey, Body: targetData, Metadata: { md5: md5 } });
         await S3.putObject({ Bucket: BUCKET, Key: targetKey+'.txt', Body: JSON.stringify(response, null,'  ') });
