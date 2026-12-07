@@ -26,5 +26,6 @@
     "test": "node --test test/*.test.js",
     "start": "node main.js",
     "test:docker": "./test.sh"
-  }
+  },
+  "type": "module"
 }

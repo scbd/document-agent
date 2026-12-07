@@ -1,13 +1,16 @@
-"use strict";
-require('dotenv').config();
-require("console-stamp")(console, {pattern: 'ddd dd HH:MM:ss'});
+import 'dotenv/config';
+import consoleStamp from 'console-stamp';
+import AWS          from 'aws-sdk';
+import ConvertAPI   from 'convertapi';
+import express      from 'express';
+import fs           from 'node:fs';
+import path         from 'node:path';
+import temp         from 'temp';
+import nodefn       from 'when/node/function.js';
 
-var AWS           = require('aws-sdk');
-var fs            = require('fs');
-var nodefn        = require('when/node/function');
-var path          = require('path');
-var temp          = require('temp');
-var convertapi    = require('convertapi')(process.env.CONVERT_API_KEY, {
+consoleStamp(console, {pattern: 'ddd dd HH:MM:ss'});
+
+var convertapi    = ConvertAPI(process.env.CONVERT_API_KEY, {
     baseUri:           process.env.CONVERT_API_BASE_URI, // tests point this at a mock; unset = the real service
     conversionTimeout: 2*60, // 2 minutes
     uploadTimeout:     2*60,
@@ -147,7 +150,7 @@ async function processKey(key) {
 //============================================================
 mainLoop();
 
-var app = require('express')();
+var app = express();
 
 app.get('/', function(req, res) {
     res.status(200).send(lastError ? { date: new Date(), error: lastError } : `OK\n${new Date().toISOString()}`);

@@ -1,8 +1,6 @@
-"use strict";
+import http from 'node:http';
 
-const http = require('http');
-
-const PDF_BODY = '%PDF-1.4\n% mock pdf\n';
+export const PDF_BODY = '%PDF-1.4\n% mock pdf\n';
 
 /**
  * Minimal stand-in for the ConvertAPI v2 endpoints the convertapi client calls:
@@ -11,7 +9,7 @@ const PDF_BODY = '%PDF-1.4\n% mock pdf\n';
  *
  * @returns {Promise<{ baseUri: string, requests: object[], close: Function }>}
  */
-function startMockConvertApi() {
+export function startMockConvertApi() {
 
     const uploads  = new Map();
     const requests = [];
@@ -80,5 +78,3 @@ function sendJson(res, status, data) {
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(data));
 }
-
-module.exports = { startMockConvertApi, PDF_BODY };

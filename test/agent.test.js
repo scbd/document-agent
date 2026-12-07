@@ -1,5 +1,3 @@
-"use strict";
-
 // End-to-end tests: runs main.js against a Floci S3 emulator and a mock ConvertAPI.
 //
 //   docker run -d --rm -p 4566:4566 floci/floci:2.6.0
@@ -8,14 +6,14 @@
 // FLOCI_ENDPOINT overrides the emulator URL (default http://localhost:4566).
 // AGENT_LOGS=1 prints the agent's output; otherwise it is shown only when a test fails.
 
-const { describe, before, after, test } = require('node:test');
-const assert          = require('node:assert/strict');
-const { spawn }       = require('node:child_process');
-const net             = require('node:net');
-const path            = require('node:path');
-const { promisify }   = require('node:util');
-const AWS             = require('aws-sdk');
-const { startMockConvertApi, PDF_BODY } = require('./mock-convert-api');
+import { describe, before, after, test } from 'node:test';
+import assert        from 'node:assert/strict';
+import { spawn }     from 'node:child_process';
+import net           from 'node:net';
+import path          from 'node:path';
+import { promisify } from 'node:util';
+import AWS           from 'aws-sdk';
+import { startMockConvertApi, PDF_BODY } from './mock-convert-api.js';
 
 const BUCKET         = 'cbd.document-agent';
 const FLOCI_ENDPOINT = process.env.FLOCI_ENDPOINT || 'http://localhost:4566';
@@ -73,7 +71,7 @@ describe('document agent', () => {
 
         // Every variable is set explicitly so a local .env (loaded by dotenv, which never overrides) cannot
         // point the agent at the real bucket or the real ConvertAPI.
-        agent = spawn(process.execPath, [path.join(__dirname, '..', 'main.js')], {
+        agent = spawn(process.execPath, [path.join(import.meta.dirname, '..', 'main.js')], {
             env: {
                 ...process.env,
                 PORT:                 String(port),

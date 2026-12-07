@@ -12,7 +12,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 npm install                  # install dependencies
 npm start                    # run the agent (polls S3 and serves the health endpoint)
 npm test                     # end-to-end tests; needs Floci: docker run -d --rm -p 4566:4566 floci/floci:2.6.0
-npx eslint main.js           # lint (config in .eslintrc.js)
+npx eslint main.js           # lint (config in .eslintrc.json)
 ```
 
 Required environment variables (loaded from `.env` via `dotenv`):
