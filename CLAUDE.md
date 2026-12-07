@@ -22,7 +22,6 @@ Environment variables (loaded from `.env` via `dotenv`):
 | `CONVERT_API_KEY`      | ConvertAPI secret used for the conversion                             |
 | `S3_BUCKET`            | Optional work-queue bucket (default `cbd.document-agent`)             |
 | `PORT`                 | Optional HTTP port for the health endpoint (default `8080`)           |
-| `S3_FORCE_PATH_STYLE`  | Optional; `true` for S3 emulators, which cannot serve virtual hosts   |
 | `CONVERT_API_BASE_URI` | Optional ConvertAPI URL; the tests point it at a mock                 |
 
 AWS region, credentials and endpoint come from the SDK's standard settings (`AWS_PROFILE` recommended, or `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3`). The agent exits at startup if no region resolves.

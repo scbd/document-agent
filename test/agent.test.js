@@ -80,7 +80,6 @@ describe('document agent', () => {
                 ...env,
                 PORT:                                String(port),
                 S3_BUCKET:                           BUCKET,
-                S3_FORCE_PATH_STYLE:                 'true',
                 AWS_REGION:                          'us-east-1',
                 AWS_ENDPOINT_URL_S3:                 FLOCI_ENDPOINT,
                 AWS_IGNORE_CONFIGURED_ENDPOINT_URLS: 'false',

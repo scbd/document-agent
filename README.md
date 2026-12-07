@@ -42,7 +42,6 @@ Set these in a `.env` file at the project root (it is not committed):
 | `CONVERT_API_KEY`      | Yes      | ConvertAPI secret used for the conversions                          | `your-convertapi-key`    |
 | `S3_BUCKET`            | No       | S3 bucket used as the work queue (default `cbd.document-agent`)     | `cbd.document-agent`     |
 | `PORT`                 | No       | HTTP port for the health endpoint (default `8080`)                  | `8080`                   |
-| `S3_FORCE_PATH_STYLE`  | No       | `true` to use path-style S3 URLs, needed by emulators such as Floci | `true`                   |
 | `CONVERT_API_BASE_URI` | No       | ConvertAPI URL override, for a mock (default: real service)         | `http://localhost:9000/` |
 
 ```sh
@@ -56,7 +55,7 @@ The agent uses the AWS SDK for JavaScript v3, which reads its region, credential
 
 - **Locally, use `AWS_PROFILE`** with a profile from `~/.aws/config`. The profile supplies both credentials and region, and no secret goes into `.env`.
 - **In containers and servers**, use an IAM role where available. Otherwise set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_REGION`.
-- **For an S3 emulator**, set `AWS_ENDPOINT_URL_S3` and `S3_FORCE_PATH_STYLE=true`.
+- **For an S3 emulator** (tests only), set `AWS_ENDPOINT_URL_S3`. The agent then switches to path-style URLs, which emulators need.
 
 The bucket `cbd.document-agent` is in `us-east-1`.
 

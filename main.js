@@ -21,9 +21,9 @@ let lastError = null;
 
 // Region, credentials and endpoint come from the SDK's standard sources: AWS_PROFILE, AWS_REGION,
 // AWS_ACCESS_KEY_ID, AWS_ENDPOINT_URL_S3, container roles...
-// S3_FORCE_PATH_STYLE is for S3 emulators, which cannot serve <bucket>.<host> addresses; the SDK has no
-// standard variable for it.
-var S3 = new S3Client({ forcePathStyle: process.env.S3_FORCE_PATH_STYLE === 'true' });
+// A custom S3 endpoint only ever means an emulator (the tests use Floci). Emulators cannot serve
+// <bucket>.<host> addresses, so path-style URLs are used there.
+var S3 = new S3Client({ forcePathStyle: !!(process.env.AWS_ENDPOINT_URL_S3 || process.env.AWS_ENDPOINT_URL) });
 
 //============================================================
 //
