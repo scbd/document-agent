@@ -1,32 +1,28 @@
-"use strict";
-require('dotenv').config();
-require("console-stamp")(console, {pattern: 'ddd dd HH:MM:ss'});
+import { S3Client, ListObjectsV2Command, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import ConvertAPI   from 'convertapi';
+import fs           from 'node:fs/promises';
+import http         from 'node:http';
+import path         from 'node:path';
+import { format }   from 'node:util';
+import temp         from 'temp';
 
-var AWS           = require('aws-sdk');
-var fs            = require('fs');
-var nodefn        = require('when/node/function');
-var path          = require('path');
-var temp          = require('temp');
-var convertapi    = require('convertapi')(process.env.CONVERT_API_KEY, {
+stampConsole();
+
+var convertapi    = ConvertAPI(process.env.CONVERT_API_KEY, {
+    baseUri:           process.env.CONVERT_API_BASE_URI, // tests point this at a mock; unset = the real service
     conversionTimeout: 2*60, // 2 minutes
     uploadTimeout:     2*60,
     downloadTimeout:   2*60
 });
 
-var BUCKET   = 'cbd.document-agent';
+var BUCKET   = process.env.S3_BUCKET || 'cbd.document-agent';
 let lastError = null;
 
-var S3 = new AWS.S3({
-    accessKeyId:     process.env.AWS_ACCESS_ID,
-    secretAccessKey: process.env.AWS_ACCESS_KEY,
-    region: 'us-east-1',
-    apiVersion: '2006-03-01'
-});
-
-S3.listObjects  = nodefn.lift(S3.listObjects .bind(S3));
-S3.getObject    = nodefn.lift(S3.getObject   .bind(S3));
-S3.putObject    = nodefn.lift(S3.putObject   .bind(S3));
-S3.deleteObject = nodefn.lift(S3.deleteObject.bind(S3));
+// Region, credentials and endpoint come from the SDK's standard sources: AWS_PROFILE, AWS_REGION,
+// AWS_ACCESS_KEY_ID, AWS_ENDPOINT_URL_S3, container roles...
+// A custom S3 endpoint only ever means an emulator (the tests use Floci). Emulators cannot serve
+// <bucket>.<host> addresses, so path-style URLs are used there.
+var S3 = new S3Client({ forcePathStyle: !!(process.env.AWS_ENDPOINT_URL_S3 || process.env.AWS_ENDPOINT_URL) });
 
 //============================================================
 //
@@ -56,7 +52,9 @@ async function mainLoop() {
             }
         }
 
-        console.error(`[ERROR] ${error}\n${error.stack}`);
+        // Message only: the full error can carry the HTTP request, including the ConvertAPI secret in its URL.
+        // The stack is still available on the health endpoint.
+        console.error(`[ERROR] ${error.message || error}`);
     }
 
     setTimeout(mainLoop, nextLoop);
@@ -71,10 +69,10 @@ async function poll() {
 
     console.log('polling...');
 
-    let documents = await S3.listObjects({ Bucket: BUCKET, Prefix: 'source/', MaxKeys: 2 });
+    let { Contents = [] } = await S3.send(new ListObjectsV2Command({ Bucket: BUCKET, Prefix: 'source/', MaxKeys: 2 }));
 
-    if(documents.Contents.length>1) {
-        await processKey(documents.Contents[1].Key);
+    if(Contents.length>1) {
+        await processKey(Contents[1].Key);
         return true;
     }
 
@@ -97,8 +95,8 @@ async function processKey(key) {
 
     // GET SOURCE FILE
 
-    let source = await S3.getObject({ Bucket: BUCKET, Key: key });
-    fs.writeFileSync(sourceFile, source.Body);
+    let source = await S3.send(new GetObjectCommand({ Bucket: BUCKET, Key: key }));
+    await fs.writeFile(sourceFile, await source.Body.transformToByteArray());
 
     let md5 = source.ETag.replace(/"/g, '');
 
@@ -116,18 +114,18 @@ async function processKey(key) {
 
         // UPLOAD TARGET
 
-        let targetData = fs.readFileSync(targetFile);
+        let targetData = await fs.readFile(targetFile);
 
-        await S3.putObject({ Bucket: BUCKET, Key: targetKey, Body: targetData, Metadata: { md5: md5 } });
-        await S3.putObject({ Bucket: BUCKET, Key: targetKey+'.txt', Body: JSON.stringify(response, null,'  ') });
+        await S3.send(new PutObjectCommand({ Bucket: BUCKET, Key: targetKey, Body: targetData, Metadata: { md5: md5 } }));
+        await S3.send(new PutObjectCommand({ Bucket: BUCKET, Key: targetKey+'.txt', Body: JSON.stringify(response, null,'  ') }));
     }
     catch(err) {
-        console.error(`[error] Processing ${key}...`, err);
+        console.error(`[error] Processing ${key}... ${err.message || err}`);
         throw err
     }
     finally {
         // DELETE SOURCE
-        await S3.deleteObject({ Bucket: BUCKET, Key: key });
+        await S3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: key }));
     }
 
     console.log(`[info] Processing ${key}... DONE`);
@@ -138,14 +136,60 @@ async function processKey(key) {
 //============================================================
 //============================================================
 //============================================================
-mainLoop();
+/**
+ * Prefixes console output with a timestamp and level, e.g. "[Mon 07 09:40:28] [LOG]   polling...".
+ */
+function stampConsole() {
 
-var app = require('express')();
+    const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const pad  = n => String(n).padStart(2, '0');
 
-app.get('/', function(req, res) {
-    res.status(200).send(lastError ? { date: new Date(), error: lastError } : `OK\n${new Date().toISOString()}`);
-});
+    for (const method of ['log', 'info', 'warn', 'error']) {
 
-app.listen(process.env.PORT || 8080, '0.0.0.0', function(){
-    console.info('info: Listening on %j', this.address());
+        const write = console[method].bind(console);
+        const level = `[${method.toUpperCase()}]`.padEnd(7);
+
+        console[method] = (...args) => {
+            const d = new Date();
+            write(`[${DAYS[d.getDay()]} ${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}] ${level} ${format(...args)}`);
+        };
+    }
+}
+
+/**
+ * Checks the configuration, then starts the polling loop and the health endpoint.
+ * @throws {Error} when no AWS region can be resolved
+ */
+async function start() {
+
+    // The region provider throws if neither AWS_REGION nor the profile defines one.
+    console.info(`info: Using bucket ${BUCKET} in ${await S3.config.region()}`);
+
+    mainLoop();
+
+    var server = http.createServer(function(req, res) {
+
+        if(req.method !== 'GET' || req.url !== '/') {
+            res.writeHead(404).end();
+            return;
+        }
+
+        if(lastError) {
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ date: new Date(), error: lastError }));
+            return;
+        }
+
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`OK\n${new Date().toISOString()}`);
+    });
+
+    server.listen(process.env.PORT || 8080, '0.0.0.0', function(){
+        console.info('info: Listening on %j', this.address());
+    });
+}
+
+start().catch(err => {
+    console.error(`[FATAL] ${err.message || err}`);
+    process.exit(1);
 });
