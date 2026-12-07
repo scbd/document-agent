@@ -18,21 +18,6 @@ npm start
 
 A health endpoint on `GET /` returns `OK <timestamp>`, or the last error as JSON.
 
-## Testing
-
-The end-to-end tests in [test/](test/) run the agent against [Floci](https://github.com/floci-io/floci), a local S3 emulator, and a mock ConvertAPI. They never touch the real bucket or the real ConvertAPI service.
-
-The simplest way is `./test.sh` (or `npm run test:docker`). It starts a throwaway Floci container on a random free port, runs the tests, then removes the container. Extra arguments go to `node --test`, for example `./test.sh --test-name-pattern=md5`.
-
-To use a Floci you started yourself:
-
-```sh
-docker run -d --rm -p 4566:4566 floci/floci:2.6.0
-npm test
-```
-
-Set `FLOCI_ENDPOINT` if the emulator is not at `http://localhost:4566`. The agent's own output is shown only when a test fails; set `AGENT_LOGS=1` to always see it.
-
 ## Environment variables
 
 Set these in a `.env` file at the project root (it is not committed):
@@ -64,3 +49,18 @@ References:
 - [Setting credentials in Node.js](https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/setting-credentials-node.html)
 - [Environment variables supported by the AWS SDKs](https://docs.aws.amazon.com/sdkref/latest/guide/environment-variables.html)
 - [Service-specific endpoints (`AWS_ENDPOINT_URL_S3`)](https://docs.aws.amazon.com/sdkref/latest/guide/feature-ss-endpoints.html)
+
+## Testing
+
+The end-to-end tests in [test/](test/) run the agent against [Floci](https://github.com/floci-io/floci), a local S3 emulator, and a mock ConvertAPI. They never touch the real bucket or the real ConvertAPI service.
+
+The simplest way is `./test.sh` (or `npm run test:docker`). It starts a throwaway Floci container on a random free port, runs the tests, then removes the container. Extra arguments go to `node --test`, for example `./test.sh --test-name-pattern=md5`.
+
+To use a Floci you started yourself:
+
+```sh
+docker run -d --rm -p 4566:4566 floci/floci:2.6.0
+npm test
+```
+
+Set `FLOCI_ENDPOINT` if the emulator is not at `http://localhost:4566`. The agent's own output is shown only when a test fails; set `AGENT_LOGS=1` to always see it.
