@@ -11,11 +11,11 @@ import assert        from 'node:assert/strict';
 import { spawn }     from 'node:child_process';
 import net           from 'node:net';
 import path          from 'node:path';
-import { promisify } from 'node:util';
-import AWS           from 'aws-sdk';
+import { S3Client, CreateBucketCommand, ListObjectsV2Command, PutObjectCommand, GetObjectCommand,
+         HeadObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { startMockConvertApi, PDF_BODY } from './mock-convert-api.js';
 
-const BUCKET         = 'cbd.document-agent';
+const BUCKET         = 'document-agent-test';
 const FLOCI_ENDPOINT = process.env.FLOCI_ENDPOINT || 'http://localhost:4566';
 
 // Lexical order is processing order: the agent handles one source key per loop.
@@ -37,17 +37,19 @@ function it(name, fn) {
     });
 }
 
-const s3 = new AWS.S3({
-    accessKeyId:      'test',
-    secretAccessKey:  'test',
-    region:           'us-east-1',
-    endpoint:         FLOCI_ENDPOINT,
-    s3ForcePathStyle: true
+const s3 = new S3Client({
+    region:         'us-east-1',
+    endpoint:       FLOCI_ENDPOINT,
+    forcePathStyle: true,
+    credentials:    { accessKeyId: 'test', secretAccessKey: 'test' }
 });
 
-const S3 = {};
-for (const name of ['listObjects', 'putObject', 'getObject', 'headObject', 'deleteObject'])
-    S3[name] = promisify(s3[name].bind(s3));
+const S3 = {
+    putObject:    input => s3.send(new PutObjectCommand(input)),
+    getObject:    input => s3.send(new GetObjectCommand(input)),
+    headObject:   input => s3.send(new HeadObjectCommand(input)),
+    deleteObject: input => s3.send(new DeleteObjectCommand(input))
+};
 
 describe('document agent', () => {
 
@@ -69,17 +71,23 @@ describe('document agent', () => {
         const port = await getFreePort();
         healthUrl  = `http://localhost:${port}/`;
 
-        // Every variable is set explicitly so a local .env (loaded by dotenv, which never overrides) cannot
-        // point the agent at the real bucket or the real ConvertAPI.
+        // Every variable is set explicitly so a local .env (loaded by dotenv, which never overrides) or an
+        // AWS profile cannot point the agent at the real bucket or the real ConvertAPI.
+        const { AWS_PROFILE, AWS_SESSION_TOKEN, ...env } = process.env;
+
         agent = spawn(process.execPath, [path.join(import.meta.dirname, '..', 'main.js')], {
             env: {
-                ...process.env,
-                PORT:                 String(port),
-                AWS_S3_ENDPOINT:      FLOCI_ENDPOINT,
-                AWS_ACCESS_ID:        'test',
-                AWS_ACCESS_KEY:       'test',
-                CONVERT_API_KEY:      'test',
-                CONVERT_API_BASE_URI: mockApi.baseUri
+                ...env,
+                PORT:                                String(port),
+                S3_BUCKET:                           BUCKET,
+                S3_FORCE_PATH_STYLE:                 'true',
+                AWS_REGION:                          'us-east-1',
+                AWS_ENDPOINT_URL_S3:                 FLOCI_ENDPOINT,
+                AWS_IGNORE_CONFIGURED_ENDPOINT_URLS: 'false',
+                AWS_ACCESS_KEY_ID:                   'test',
+                AWS_SECRET_ACCESS_KEY:               'test',
+                CONVERT_API_KEY:                     'test',
+                CONVERT_API_BASE_URI:                mockApi.baseUri
             },
             stdio: ['ignore', 'pipe', 'pipe']
         });
@@ -123,7 +131,7 @@ describe('document agent', () => {
         await waitFor(async () => !(await exists(SUCCESS_KEY)), 40000);
 
         const pdf = await S3.getObject({ Bucket: BUCKET, Key: 'target/b-report.pdf' });
-        assert.equal(pdf.Body.toString(), PDF_BODY);
+        assert.equal(await pdf.Body.transformToString(), PDF_BODY);
     });
 
     it('the PDF carries the source ETag as md5 metadata', async () => {
@@ -133,7 +141,7 @@ describe('document agent', () => {
 
     it('the ConvertAPI response is saved next to the PDF', async () => {
         const txt      = await S3.getObject({ Bucket: BUCKET, Key: 'target/b-report.pdf.txt' });
-        const response = JSON.parse(txt.Body.toString());
+        const response = JSON.parse(await txt.Body.transformToString());
 
         assert.equal(response.ConversionCost, 1);
         assert.equal(response.Files[0].FileName, 'result.pdf');
@@ -157,15 +165,15 @@ describe('document agent', () => {
 //============================================================
 
 async function resetBucket() {
-    // Plain PUT: aws-sdk 2.2.9 sends a us-east-1 LocationConstraint, which S3 (and Floci) reject.
-    const res = await fetch(`${FLOCI_ENDPOINT}/${BUCKET}`, { method: 'PUT' }).catch(() => {
-        throw new Error(`No S3 emulator at ${FLOCI_ENDPOINT}. Start one with: docker run -d --rm -p 4566:4566 floci/floci:2.6.0`);
-    });
+    try {
+        await s3.send(new CreateBucketCommand({ Bucket: BUCKET }));
+    } catch (err) {
+        if (err.name !== 'BucketAlreadyOwnedByYou' && err.name !== 'BucketAlreadyExists')
+            throw new Error(`Cannot create bucket ${BUCKET} at ${FLOCI_ENDPOINT} (is Floci running? ` +
+                            `docker run -d --rm -p 4566:4566 floci/floci:2.6.0): ${err.message || err.name}`);
+    }
 
-    if (!res.ok && res.status !== 409) // 409: bucket already exists
-        throw new Error(`Cannot create bucket ${BUCKET}: ${res.status} ${await res.text()}`);
-
-    const { Contents } = await S3.listObjects({ Bucket: BUCKET });
+    const { Contents = [] } = await s3.send(new ListObjectsV2Command({ Bucket: BUCKET }));
     for (const { Key } of Contents)
         await S3.deleteObject({ Bucket: BUCKET, Key });
 }
@@ -175,7 +183,7 @@ async function exists(key) {
         await S3.headObject({ Bucket: BUCKET, Key: key });
         return true;
     } catch (err) {
-        if (err.statusCode === 404) return false;
+        if (err.$metadata?.httpStatusCode === 404) return false;
         throw err;
     }
 }

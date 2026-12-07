@@ -15,18 +15,21 @@ npm test                     # end-to-end tests; needs Floci: docker run -d --rm
 npx eslint main.js           # lint (config in .eslintrc.json)
 ```
 
-Required environment variables (loaded from `.env` via `dotenv`):
+Environment variables (loaded from `.env` via `dotenv`):
 
-| Variable          | Purpose                                                     |
-| ----------------- | ----------------------------------------------------------- |
-| `CONVERT_API_KEY` | ConvertAPI secret used for the conversion                   |
-| `AWS_ACCESS_ID`   | AWS access key ID for the S3 bucket                         |
-| `AWS_ACCESS_KEY`  | AWS secret access key for the S3 bucket                     |
-| `PORT`            | Optional HTTP port for the health endpoint (default `8080`) |
+| Variable               | Purpose                                                               |
+| ---------------------- | --------------------------------------------------------------------- |
+| `CONVERT_API_KEY`      | ConvertAPI secret used for the conversion                             |
+| `S3_BUCKET`            | Optional work-queue bucket (default `cbd.document-agent`)             |
+| `PORT`                 | Optional HTTP port for the health endpoint (default `8080`)           |
+| `S3_FORCE_PATH_STYLE`  | Optional; `true` for S3 emulators, which cannot serve virtual hosts   |
+| `CONVERT_API_BASE_URI` | Optional ConvertAPI URL; the tests point it at a mock                 |
+
+AWS region, credentials and endpoint come from the SDK's standard settings (`AWS_PROFILE` recommended, or `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3`). The agent exits at startup if no region resolves.
 
 ## Architecture
 
-The agent uses the S3 bucket `cbd.document-agent` (us-east-1) as a work queue:
+The agent uses an S3 bucket (`S3_BUCKET`, default `cbd.document-agent` in us-east-1) as a work queue:
 
 1. `mainLoop()` calls `poll()`, then reschedules itself with `setTimeout`: 5s if a document was processed, 60s if the queue was empty, 15s after an error.
 2. `poll()` lists up to 2 keys under `source/` and processes `Contents[1]` (index 0 is assumed to be the `source/` folder placeholder object itself). One document is handled per loop.
@@ -38,7 +41,7 @@ The agent uses the S3 bucket `cbd.document-agent` (us-east-1) as a work queue:
 
 Some other system (not in this repo) drops files into `source/` and reads results from `target/`.
 
-The S3 client is aws-sdk v2 (pinned at 2.2.9); its callback methods are wrapped into promises with `util.promisify` so they can be awaited.
+The S3 client is `@aws-sdk/client-s3` (AWS SDK v3), called with `S3.send(new <Command>(...))`.
 
 ### Legacy `word-to-pdf/`
 

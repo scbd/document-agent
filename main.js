@@ -1,11 +1,10 @@
 import 'dotenv/config';
 import consoleStamp from 'console-stamp';
-import AWS          from 'aws-sdk';
+import { S3Client, ListObjectsV2Command, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import ConvertAPI   from 'convertapi';
 import express      from 'express';
 import fs           from 'node:fs/promises';
 import path         from 'node:path';
-import { promisify } from 'node:util';
 import temp         from 'temp';
 
 consoleStamp(console, {pattern: 'ddd dd HH:MM:ss'});
@@ -17,25 +16,14 @@ var convertapi    = ConvertAPI(process.env.CONVERT_API_KEY, {
     downloadTimeout:   2*60
 });
 
-var BUCKET   = 'cbd.document-agent';
+var BUCKET   = process.env.S3_BUCKET || 'cbd.document-agent';
 let lastError = null;
 
-var S3 = new AWS.S3({
-    accessKeyId:     process.env.AWS_ACCESS_ID,
-    secretAccessKey: process.env.AWS_ACCESS_KEY,
-    region: 'us-east-1',
-    apiVersion: '2006-03-01',
-    // Tests point this at a local S3 emulator (Floci); unset = real AWS.
-    // Path style because emulators do not resolve <bucket>.<host> names.
-    endpoint:         process.env.AWS_S3_ENDPOINT || undefined,
-    s3ForcePathStyle: !!process.env.AWS_S3_ENDPOINT
-});
-
-// aws-sdk 2.2.9 predates .promise(), so its callback methods are wrapped.
-S3.listObjects  = promisify(S3.listObjects .bind(S3));
-S3.getObject    = promisify(S3.getObject   .bind(S3));
-S3.putObject    = promisify(S3.putObject   .bind(S3));
-S3.deleteObject = promisify(S3.deleteObject.bind(S3));
+// Region, credentials and endpoint come from the SDK's standard sources: AWS_PROFILE, AWS_REGION,
+// AWS_ACCESS_KEY_ID, AWS_ENDPOINT_URL_S3, container roles...
+// S3_FORCE_PATH_STYLE is for S3 emulators, which cannot serve <bucket>.<host> addresses; the SDK has no
+// standard variable for it.
+var S3 = new S3Client({ forcePathStyle: process.env.S3_FORCE_PATH_STYLE === 'true' });
 
 //============================================================
 //
@@ -82,10 +70,10 @@ async function poll() {
 
     console.log('polling...');
 
-    let documents = await S3.listObjects({ Bucket: BUCKET, Prefix: 'source/', MaxKeys: 2 });
+    let { Contents = [] } = await S3.send(new ListObjectsV2Command({ Bucket: BUCKET, Prefix: 'source/', MaxKeys: 2 }));
 
-    if(documents.Contents.length>1) {
-        await processKey(documents.Contents[1].Key);
+    if(Contents.length>1) {
+        await processKey(Contents[1].Key);
         return true;
     }
 
@@ -108,8 +96,8 @@ async function processKey(key) {
 
     // GET SOURCE FILE
 
-    let source = await S3.getObject({ Bucket: BUCKET, Key: key });
-    await fs.writeFile(sourceFile, source.Body);
+    let source = await S3.send(new GetObjectCommand({ Bucket: BUCKET, Key: key }));
+    await fs.writeFile(sourceFile, await source.Body.transformToByteArray());
 
     let md5 = source.ETag.replace(/"/g, '');
 
@@ -129,8 +117,8 @@ async function processKey(key) {
 
         let targetData = await fs.readFile(targetFile);
 
-        await S3.putObject({ Bucket: BUCKET, Key: targetKey, Body: targetData, Metadata: { md5: md5 } });
-        await S3.putObject({ Bucket: BUCKET, Key: targetKey+'.txt', Body: JSON.stringify(response, null,'  ') });
+        await S3.send(new PutObjectCommand({ Bucket: BUCKET, Key: targetKey, Body: targetData, Metadata: { md5: md5 } }));
+        await S3.send(new PutObjectCommand({ Bucket: BUCKET, Key: targetKey+'.txt', Body: JSON.stringify(response, null,'  ') }));
     }
     catch(err) {
         console.error(`[error] Processing ${key}... ${err.message || err}`);
@@ -138,7 +126,7 @@ async function processKey(key) {
     }
     finally {
         // DELETE SOURCE
-        await S3.deleteObject({ Bucket: BUCKET, Key: key });
+        await S3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: key }));
     }
 
     console.log(`[info] Processing ${key}... DONE`);
@@ -149,14 +137,29 @@ async function processKey(key) {
 //============================================================
 //============================================================
 //============================================================
-mainLoop();
+/**
+ * Checks the configuration, then starts the polling loop and the health endpoint.
+ * @throws {Error} when no AWS region can be resolved
+ */
+async function start() {
 
-var app = express();
+    // The region provider throws if neither AWS_REGION nor the profile defines one.
+    console.info(`info: Using bucket ${BUCKET} in ${await S3.config.region()}`);
 
-app.get('/', function(req, res) {
-    res.status(200).send(lastError ? { date: new Date(), error: lastError } : `OK\n${new Date().toISOString()}`);
-});
+    mainLoop();
 
-app.listen(process.env.PORT || 8080, '0.0.0.0', function(){
-    console.info('info: Listening on %j', this.address());
+    var app = express();
+
+    app.get('/', function(req, res) {
+        res.status(200).send(lastError ? { date: new Date(), error: lastError } : `OK\n${new Date().toISOString()}`);
+    });
+
+    app.listen(process.env.PORT || 8080, '0.0.0.0', function(){
+        console.info('info: Listening on %j', this.address());
+    });
+}
+
+start().catch(err => {
+    console.error(`[FATAL] ${err.message || err}`);
+    process.exit(1);
 });
