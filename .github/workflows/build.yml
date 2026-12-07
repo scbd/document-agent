@@ -1,0 +1,99 @@
+# Image: ghcr.io/scbd/document-agent, pushed with the built-in GITHUB_TOKEN (no secrets to configure).
+
+name: build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['[0-9][0-9][0-9][0-9].[0-9]*']
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    # S3 emulator for the end-to-end tests (ConvertAPI is mocked inside the tests).
+    services:
+      floci:
+        image: floci/floci:2.6.0
+        ports: ['4566:4566']
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Test
+        run: |
+          npm ci
+          curl --retry 15 --retry-delay 2 --retry-all-errors -s -o /dev/null http://localhost:4566/
+          npm test
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Logic:
+      #   calver tag (YYYY.W.P) → tags=<tag> + latest, push=true
+      #   dev                   → tags=dev,            push=true
+      #   other branches        → build and test only, push=false
+      - name: Resolve image tags
+        id: meta
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+
+          if [[ "${GITHUB_REF}" =~ ^refs/tags/[0-9]{4}\.[0-9]{1,2}\.[0-9]+$ ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            echo "tags<<EOF"       >> $GITHUB_OUTPUT
+            echo "${IMAGE}:${TAG}" >> $GITHUB_OUTPUT
+            echo "${IMAGE}:latest" >> $GITHUB_OUTPUT
+            echo "EOF"             >> $GITHUB_OUTPUT
+            echo "push=true"       >> $GITHUB_OUTPUT
+
+          elif [[ "${GITHUB_REF}" == "refs/heads/dev" ]]; then
+            echo "tags=${IMAGE}:dev" >> $GITHUB_OUTPUT
+            echo "push=true"         >> $GITHUB_OUTPUT
+
+          else
+            echo "push=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Log in to GHCR
+        if: steps.meta.outputs.push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          build-args: COMMIT=${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          load: true
+          tags: ci-build:local
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # No S3 or ConvertAPI credentials here: polling fails, but the health endpoint must still answer.
+      - name: Test image
+        run: |
+          docker run --name agent -d -p 8080:8080 -e CONVERT_API_KEY=ci -e AWS_REGION=us-east-1 ci-build:local
+          curl --fail --retry 10 --retry-delay 2 --retry-all-errors -sS http://localhost:8080/ || { docker logs agent; exit 1; }
+
+      - name: Push image
+        if: steps.meta.outputs.push == 'true'
+        run: |
+          while IFS= read -r tag; do
+            [[ -z "$tag" ]] && continue
+            docker tag ci-build:local "$tag"
+            docker push "$tag"
+          done <<< "${{ steps.meta.outputs.tags }}"

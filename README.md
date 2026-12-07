@@ -64,3 +64,27 @@ npm test
 ```
 
 Set `FLOCI_ENDPOINT` if the emulator is not at `http://localhost:4566`. The agent's own output is shown only when a test fails; set `AGENT_LOGS=1` to always see it.
+
+## Docker
+
+The [build workflow](.github/workflows/build.yml) builds and smoke-tests a Linux image on every push. It publishes to `ghcr.io/scbd/document-agent` only for:
+
+| Trigger                            | Image tags               |
+| ---------------------------------- | ------------------------ |
+| CalVer tag push (e.g. `2026.49.0`) | `2026.49.0` and `latest` |
+| Push to the `dev` branch           | `dev`                    |
+
+Other branches are built and tested, but not pushed.
+
+```sh
+docker build -t document-agent .
+docker run --env-file .env -p 8080:8080 document-agent
+```
+
+The container has no `~/.aws`. To use `AWS_PROFILE` from `.env`, mount your AWS config read-only:
+
+```sh
+docker run --env-file .env -v ~/.aws:/home/node/.aws:ro -p 8080:8080 document-agent
+```
+
+In production, pass `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_REGION`, or use an IAM role.

@@ -1,0 +1,8 @@
+.git
+.github
+.vscode
+.env*
+node_modules
+word-to-pdf
+*.md
+test
