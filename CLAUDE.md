@@ -4,13 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-`document-posting-agent` is a small Node.js worker that converts office documents (Word, etc.) to PDF. It is a single file, [main.js](main.js), with no build step and no test suite.
+`document-posting-agent` is a small Node.js worker that converts office documents (Word, etc.) to PDF. It is a single file, [main.js](main.js), with no build step. End-to-end tests are in [test/](test/).
 
 ## Commands
 
 ```sh
 npm install                  # install dependencies
-node main.js                 # run the agent (polls S3 and serves the health endpoint)
+npm start                    # run the agent (polls S3 and serves the health endpoint)
+npm test                     # end-to-end tests; needs Floci: docker run -d --rm -p 4566:4566 floci/floci:2.6.0
 npx eslint main.js           # lint (config in .eslintrc.js)
 ```
 

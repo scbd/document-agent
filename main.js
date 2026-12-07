@@ -8,6 +8,7 @@ var nodefn        = require('when/node/function');
 var path          = require('path');
 var temp          = require('temp');
 var convertapi    = require('convertapi')(process.env.CONVERT_API_KEY, {
+    baseUri:           process.env.CONVERT_API_BASE_URI, // tests point this at a mock; unset = the real service
     conversionTimeout: 2*60, // 2 minutes
     uploadTimeout:     2*60,
     downloadTimeout:   2*60
@@ -20,7 +21,11 @@ var S3 = new AWS.S3({
     accessKeyId:     process.env.AWS_ACCESS_ID,
     secretAccessKey: process.env.AWS_ACCESS_KEY,
     region: 'us-east-1',
-    apiVersion: '2006-03-01'
+    apiVersion: '2006-03-01',
+    // Tests point this at a local S3 emulator (Floci); unset = real AWS.
+    // Path style because emulators do not resolve <bucket>.<host> names.
+    endpoint:         process.env.AWS_S3_ENDPOINT || undefined,
+    s3ForcePathStyle: !!process.env.AWS_S3_ENDPOINT
 });
 
 S3.listObjects  = nodefn.lift(S3.listObjects .bind(S3));

@@ -1,0 +1,210 @@
+"use strict";
+
+// End-to-end tests: runs main.js against a Floci S3 emulator and a mock ConvertAPI.
+//
+//   docker run -d --rm -p 4566:4566 floci/floci:2.6.0
+//   npm test
+//
+// FLOCI_ENDPOINT overrides the emulator URL (default http://localhost:4566).
+// AGENT_LOGS=1 prints the agent's output; otherwise it is shown only when a test fails.
+
+const { describe, before, after, test } = require('node:test');
+const assert          = require('node:assert/strict');
+const { spawn }       = require('node:child_process');
+const net             = require('node:net');
+const path            = require('node:path');
+const { promisify }   = require('node:util');
+const AWS             = require('aws-sdk');
+const { startMockConvertApi, PDF_BODY } = require('./mock-convert-api');
+
+const BUCKET         = 'cbd.document-agent';
+const FLOCI_ENDPOINT = process.env.FLOCI_ENDPOINT || 'http://localhost:4566';
+
+// Lexical order is processing order: the agent handles one source key per loop.
+const FAIL_KEY    = 'source/a-broken.docx';
+const SUCCESS_KEY = 'source/b-report.docx';
+
+// The failure test makes the agent log a full HTTP error object, so its output is held back unless needed.
+const agentLogs = [];
+let   failed    = false;
+
+function it(name, fn) {
+    return test(name, async () => {
+        try {
+            return await fn();
+        } catch (err) {
+            failed = true;
+            throw err;
+        }
+    });
+}
+
+const s3 = new AWS.S3({
+    accessKeyId:      'test',
+    secretAccessKey:  'test',
+    region:           'us-east-1',
+    endpoint:         FLOCI_ENDPOINT,
+    s3ForcePathStyle: true
+});
+
+const S3 = {};
+for (const name of ['listObjects', 'putObject', 'getObject', 'headObject', 'deleteObject'])
+    S3[name] = promisify(s3[name].bind(s3));
+
+describe('document agent', () => {
+
+    let mockApi, agent, healthUrl;
+    let successEtag;
+
+    before(async () => {
+
+        await resetBucket();
+
+        // The agent assumes listObjects returns the source/ folder placeholder first.
+        await S3.putObject({ Bucket: BUCKET, Key: 'source/', Body: '' });
+        await S3.putObject({ Bucket: BUCKET, Key: FAIL_KEY,    Body: 'FAIL - the mock refuses to convert this' });
+        const put = await S3.putObject({ Bucket: BUCKET, Key: SUCCESS_KEY, Body: 'a word document' });
+        successEtag = put.ETag.replace(/"/g, '');
+
+        mockApi = await startMockConvertApi();
+
+        const port = await getFreePort();
+        healthUrl  = `http://localhost:${port}/`;
+
+        // Every variable is set explicitly so a local .env (loaded by dotenv, which never overrides) cannot
+        // point the agent at the real bucket or the real ConvertAPI.
+        agent = spawn(process.execPath, [path.join(__dirname, '..', 'main.js')], {
+            env: {
+                ...process.env,
+                PORT:                 String(port),
+                AWS_S3_ENDPOINT:      FLOCI_ENDPOINT,
+                AWS_ACCESS_ID:        'test',
+                AWS_ACCESS_KEY:       'test',
+                CONVERT_API_KEY:      'test',
+                CONVERT_API_BASE_URI: mockApi.baseUri
+            },
+            stdio: ['ignore', 'pipe', 'pipe']
+        });
+
+        agent.stdout.on('data', data => agentLogs.push(data));
+        agent.stderr.on('data', data => agentLogs.push(data));
+    });
+
+    after(async () => {
+        if (agent) agent.kill();
+        if (failed || process.env.AGENT_LOGS)
+            process.stderr.write(`\n----- agent output -----\n${Buffer.concat(agentLogs)}------------------------\n`);
+        if (mockApi) await mockApi.close();
+    });
+
+    it('health endpoint answers', async () => {
+        const res = await waitFor(() => fetch(healthUrl).catch(() => null));
+        assert.equal(res.status, 200);
+    });
+
+    it('a failed conversion still deletes the source', async () => {
+        await waitFor(async () => !(await exists(FAIL_KEY)));
+    });
+
+    it('the health endpoint reports the last error', async () => {
+        // The agent waits 15s after an error, so the error stays visible until the next loop.
+        const body = await waitFor(async () => {
+            const text = await (await fetch(healthUrl)).text();
+            return text.startsWith('{') && JSON.parse(text);
+        }, 10000);
+
+        assert.match(JSON.stringify(body.error), /Mock conversion failure|500/);
+    });
+
+    it('a failed conversion writes no PDF', async () => {
+        assert.equal(await exists('target/a-broken.pdf'),     false);
+        assert.equal(await exists('target/a-broken.pdf.txt'), false);
+    });
+
+    it('a successful conversion uploads the PDF and deletes the source', async () => {
+        await waitFor(async () => !(await exists(SUCCESS_KEY)), 40000);
+
+        const pdf = await S3.getObject({ Bucket: BUCKET, Key: 'target/b-report.pdf' });
+        assert.equal(pdf.Body.toString(), PDF_BODY);
+    });
+
+    it('the PDF carries the source ETag as md5 metadata', async () => {
+        const pdf = await S3.headObject({ Bucket: BUCKET, Key: 'target/b-report.pdf' });
+        assert.equal(pdf.Metadata.md5, successEtag);
+    });
+
+    it('the ConvertAPI response is saved next to the PDF', async () => {
+        const txt      = await S3.getObject({ Bucket: BUCKET, Key: 'target/b-report.pdf.txt' });
+        const response = JSON.parse(txt.Body.toString());
+
+        assert.equal(response.ConversionCost, 1);
+        assert.equal(response.Files[0].FileName, 'result.pdf');
+    });
+
+    it('ConvertAPI was called with upload, convert and download', () => {
+        const calls = mockApi.requests.map(r => `${r.method} ${r.path.replace(/file-\d+/, 'ID')}`);
+
+        assert.deepEqual(calls, [
+            'POST /upload', 'POST /convert/docx/to/pdf',                         // a-broken: fails at convert
+            'POST /upload', 'POST /convert/docx/to/pdf', 'GET /files/ID.pdf'     // b-report
+        ]);
+    });
+
+    it('health endpoint returns OK once a loop succeeds', async () => {
+        const text = await (await fetch(healthUrl)).text();
+        assert.match(text, /^OK\n/);
+    });
+});
+
+//============================================================
+
+async function resetBucket() {
+    // Plain PUT: aws-sdk 2.2.9 sends a us-east-1 LocationConstraint, which S3 (and Floci) reject.
+    const res = await fetch(`${FLOCI_ENDPOINT}/${BUCKET}`, { method: 'PUT' }).catch(() => {
+        throw new Error(`No S3 emulator at ${FLOCI_ENDPOINT}. Start one with: docker run -d --rm -p 4566:4566 floci/floci:2.6.0`);
+    });
+
+    if (!res.ok && res.status !== 409) // 409: bucket already exists
+        throw new Error(`Cannot create bucket ${BUCKET}: ${res.status} ${await res.text()}`);
+
+    const { Contents } = await S3.listObjects({ Bucket: BUCKET });
+    for (const { Key } of Contents)
+        await S3.deleteObject({ Bucket: BUCKET, Key });
+}
+
+async function exists(key) {
+    try {
+        await S3.headObject({ Bucket: BUCKET, Key: key });
+        return true;
+    } catch (err) {
+        if (err.statusCode === 404) return false;
+        throw err;
+    }
+}
+
+/**
+ * Polls fn until it returns a truthy value, which is then returned.
+ * @throws {Error} when fn stays falsy for timeoutMs
+ */
+async function waitFor(fn, timeoutMs = 20000) {
+    const deadline = Date.now() + timeoutMs;
+
+    while (Date.now() < deadline) {
+        const value = await fn();
+        if (value) return value;
+        await new Promise(resolve => setTimeout(resolve, 250));
+    }
+
+    throw new Error(`Condition not met within ${timeoutMs}ms`);
+}
+
+function getFreePort() {
+    return new Promise((resolve, reject) => {
+        const server = net.createServer();
+        server.on('error', reject);
+        server.listen(0, () => {
+            const { port } = server.address();
+            server.close(() => resolve(port));
+        });
+    });
+}
