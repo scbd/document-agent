@@ -1,13 +1,13 @@
 import 'dotenv/config';
-import consoleStamp from 'console-stamp';
 import { S3Client, ListObjectsV2Command, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import ConvertAPI   from 'convertapi';
 import fs           from 'node:fs/promises';
 import http         from 'node:http';
 import path         from 'node:path';
+import { format }   from 'node:util';
 import temp         from 'temp';
 
-consoleStamp(console, {pattern: 'ddd dd HH:MM:ss'});
+stampConsole();
 
 var convertapi    = ConvertAPI(process.env.CONVERT_API_KEY, {
     baseUri:           process.env.CONVERT_API_BASE_URI, // tests point this at a mock; unset = the real service
@@ -137,6 +137,26 @@ async function processKey(key) {
 //============================================================
 //============================================================
 //============================================================
+/**
+ * Prefixes console output with a timestamp and level, e.g. "[Mon 07 09:40:28] [LOG]   polling...".
+ */
+function stampConsole() {
+
+    const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const pad  = n => String(n).padStart(2, '0');
+
+    for (const method of ['log', 'info', 'warn', 'error']) {
+
+        const write = console[method].bind(console);
+        const level = `[${method.toUpperCase()}]`.padEnd(7);
+
+        console[method] = (...args) => {
+            const d = new Date();
+            write(`[${DAYS[d.getDay()]} ${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}] ${level} ${format(...args)}`);
+        };
+    }
+}
+
 /**
  * Checks the configuration, then starts the polling loop and the health endpoint.
  * @throws {Error} when no AWS region can be resolved
