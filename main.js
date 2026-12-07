@@ -61,7 +61,9 @@ async function mainLoop() {
             }
         }
 
-        console.error(`[ERROR] ${error}\n${error.stack}`);
+        // Message only: the full error can carry the HTTP request, including the ConvertAPI secret in its URL.
+        // The stack is still available on the health endpoint.
+        console.error(`[ERROR] ${error.message || error}`);
     }
 
     setTimeout(mainLoop, nextLoop);
@@ -127,7 +129,7 @@ async function processKey(key) {
         await S3.putObject({ Bucket: BUCKET, Key: targetKey+'.txt', Body: JSON.stringify(response, null,'  ') });
     }
     catch(err) {
-        console.error(`[error] Processing ${key}...`, err);
+        console.error(`[error] Processing ${key}... ${err.message || err}`);
         throw err
     }
     finally {
