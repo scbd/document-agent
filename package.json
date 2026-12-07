@@ -20,7 +20,7 @@
     "eslint-plugin-standard": "^3.0.1"
   },
   "engines": {
-    "node": ">=8.0.0"
+    "node": ">=26"
   },
   "scripts": {
     "test": "node --test test/*.test.js",
