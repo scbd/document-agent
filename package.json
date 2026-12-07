@@ -7,7 +7,6 @@
     "console-stamp": "^0.2.4",
     "convertapi": "^1.16.0",
     "dotenv": "^16.4.5",
-    "express": "4.16.2",
     "temp": "0.8.3"
   },
   "devDependencies": {

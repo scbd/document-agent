@@ -2,8 +2,8 @@ import 'dotenv/config';
 import consoleStamp from 'console-stamp';
 import { S3Client, ListObjectsV2Command, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import ConvertAPI   from 'convertapi';
-import express      from 'express';
 import fs           from 'node:fs/promises';
+import http         from 'node:http';
 import path         from 'node:path';
 import temp         from 'temp';
 
@@ -148,13 +148,24 @@ async function start() {
 
     mainLoop();
 
-    var app = express();
+    var server = http.createServer(function(req, res) {
 
-    app.get('/', function(req, res) {
-        res.status(200).send(lastError ? { date: new Date(), error: lastError } : `OK\n${new Date().toISOString()}`);
+        if(req.method !== 'GET' || req.url !== '/') {
+            res.writeHead(404).end();
+            return;
+        }
+
+        if(lastError) {
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ date: new Date(), error: lastError }));
+            return;
+        }
+
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`OK\n${new Date().toISOString()}`);
     });
 
-    app.listen(process.env.PORT || 8080, '0.0.0.0', function(){
+    server.listen(process.env.PORT || 8080, '0.0.0.0', function(){
         console.info('info: Listening on %j', this.address());
     });
 }
