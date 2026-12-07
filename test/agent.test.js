@@ -71,8 +71,8 @@ describe('document agent', () => {
         const port = await getFreePort();
         healthUrl  = `http://localhost:${port}/`;
 
-        // Every variable is set explicitly so a local .env (loaded by dotenv, which never overrides) or an
-        // AWS profile cannot point the agent at the real bucket or the real ConvertAPI.
+        // Every variable is set explicitly, and the agent is started without --env-file, so neither a local
+        // .env nor an AWS profile can point it at the real bucket or the real ConvertAPI.
         const { AWS_PROFILE, AWS_SESSION_TOKEN, ...env } = process.env;
 
         agent = spawn(process.execPath, [path.join(import.meta.dirname, '..', 'main.js')], {

@@ -20,7 +20,7 @@ A health endpoint on `GET /` returns `OK <timestamp>`, or the last error as JSON
 
 ## Environment variables
 
-Set these in a `.env` file at the project root (it is not committed):
+Set these in a `.env` file at the project root (it is not committed). `npm start` loads it with Node's built-in `--env-file-if-exists`; plain `node main.js` does not.
 
 | Variable               | Required | Description                                                         | Sample                   |
 | ---------------------- | -------- | ------------------------------------------------------------------- | ------------------------ |

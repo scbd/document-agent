@@ -1,4 +1,3 @@
-import 'dotenv/config';
 import { S3Client, ListObjectsV2Command, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import ConvertAPI   from 'convertapi';
 import fs           from 'node:fs/promises';

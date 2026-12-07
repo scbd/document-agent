@@ -15,7 +15,7 @@ npm test                     # end-to-end tests; needs Floci: docker run -d --rm
 npx eslint main.js           # lint (config in .eslintrc.json)
 ```
 
-Environment variables (loaded from `.env` via `dotenv`):
+Environment variables (`npm start` loads `.env` with Node's `--env-file-if-exists`; plain `node main.js` does not):
 
 | Variable               | Purpose                                                               |
 | ---------------------- | --------------------------------------------------------------------- |
